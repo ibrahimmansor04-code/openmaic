@@ -1,0 +1,9 @@
+{
+  "name": "clipflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ارفع فيديو طويل، وخلّيه يتحوّل لفيديوهات قصيرة بشكل التكتك",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
