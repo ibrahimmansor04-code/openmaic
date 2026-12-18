@@ -3,6 +3,12 @@ const feed = $('#feed'), chipsEl = $('#chips'), emptyEl = $('#empty'), jobsEl = 
 const seed = Math.floor(Math.random() * 1e6);
 const likedKey = 'clipflow:liked';
 const liked = new Set(JSON.parse(localStorage.getItem(likedKey) || '[]'));
+const store = (k, d) => { try { return JSON.parse(localStorage.getItem('clipflow:' + k)) ?? d; } catch { return d; } };
+const put = (k, v) => localStorage.setItem('clipflow:' + k, JSON.stringify(v));
+const saved = new Set(store('saved', []));
+const SPEEDS = [1, 1.25, 1.5, 2];
+let tab = 'mix', speed = store('speed', 1), autoNext = store('autonext', false), uploadStyle = 'mid';
+const viewed = new Set();
 let clips = [], filter = '', soundOn = false, current = null, observer;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,14 +21,25 @@ const arNum = (n) => n.toLocaleString('ar-EG');
 async function loadFeed(keepScroll) {
   const q = new URLSearchParams({ seed });
   if (filter) q.set('video', filter);
+  if (tab === 'top') q.set('sort', 'top');
   clips = await (await fetch('/api/clips?' + q)).json();
+  if (tab === 'saved') clips = clips.filter((c) => saved.has(c.id));
   renderChips();
-  emptyEl.hidden = clips.length > 0;
+  const none = clips.length === 0;
+  emptyEl.hidden = !none;
+  if (none) {
+    const isSaved = tab === 'saved';
+    $('#emptyTitle').textContent = isSaved ? 'ما حفظت شي لسا' : 'ما في فيديوهات لسا';
+    $('#emptyText').textContent = isSaved ? 'اضغط ⭐ على أي مقطع عجبك وراح تلاقيه هون.' : 'ارفع فيديو طويل وراح يتقطّع تلقائيًا لمقاطع قصيرة جاهزة للتصفّح.';
+  }
   if (!keepScroll) feed.scrollTop = 0;
   feed.replaceChildren(...clips.map(buildItem));
   observer?.disconnect();
   observer = new IntersectionObserver(onVisible, { root: feed, threshold: 0.65 });
   feed.querySelectorAll('.item').forEach((el) => observer.observe(el));
+  const target = /#c=(\w+)/.exec(location.hash)?.[1];
+  const ti = target ? clips.findIndex((c) => c.id === target) : -1;
+  if (ti >= 0 && !keepScroll) feed.children[ti].scrollIntoView();
 }
 
 function buildItem(c, i) {
@@ -37,16 +54,25 @@ function buildItem(c, i) {
     <div class="rail">
       <button class="act like ${liked.has(c.id) ? 'liked' : ''}" aria-label="إعجاب"><i>♥</i><b>${fmt(c.likes)}</b></button>
       <button class="act snd" aria-label="الصوت"><i>🔇</i><b>الصوت</b></button>
-      <button class="act dl" aria-label="تحميل"><i>⬇</i><b>تحميل</b></button>
+      <button class="act sv ${saved.has(c.id) ? 'saved' : ''}" aria-label="حفظ"><i>⭐</i><b>حفظ</b></button>
+      <button class="act sh" aria-label="مشاركة"><i>🔗</i><b>مشاركة</b></button>
+      <button class="act sp" aria-label="السرعة"><i><span class="speed">${speed}x</span></i><b>السرعة</b></button>
     </div>
     <div class="info">
       <span class="src">📼 ${esc(c.source)}</span>
       <div class="title">${esc(c.title)}</div>
-      <div class="tags"><span>⏱ ${dur(c.duration)}</span><span>جزء ${arNum(c.index)}/${arNum(c.total)}</span></div>
+      <div class="tags">${c.hot ? '<span class="badge">🔥 الأفضل</span>' : ''}<span>⏱ ${dur(c.duration)}</span><span>جزء ${arNum(c.index)}/${arNum(c.total)}</span><span class="vw">👁 ${fmt(c.views)}</span><a href="${c.url}?download=1" download>⬇ تحميل</a></div>
     </div>
     <div class="bar" aria-label="شريط التقدّم"><div><span></span></div></div>`;
   const v = $('video', el);
-  v.addEventListener('timeupdate', () => { $('.bar span', el).style.width = (v.currentTime / v.duration) * 100 + '%'; });
+  v.addEventListener('timeupdate', () => {
+    $('.bar span', el).style.width = (v.currentTime / v.duration) * 100 + '%';
+    if (v.currentTime > 3 && !viewed.has(c.id)) {
+      viewed.add(c.id); c.views++; $('.vw', el).textContent = '👁 ' + fmt(c.views);
+      fetch(`/api/clips/${c.id}/view`, { method: 'POST' }).catch(() => {});
+    }
+  });
+  v.addEventListener('ended', () => { if (autoNext) go(1); });
   v.addEventListener('waiting', () => el.classList.add('loading'));
   v.addEventListener('playing', () => el.classList.remove('loading'));
   v.addEventListener('canplay', () => el.classList.remove('loading'));
@@ -60,7 +86,9 @@ function buildItem(c, i) {
   });
   $('.like', el).onclick = (e) => { e.stopPropagation(); like(c, el, null, true); };
   $('.snd', el).onclick = (e) => { e.stopPropagation(); setSound(!soundOn); };
-  $('.dl', el).onclick = (e) => { e.stopPropagation(); const a = document.createElement('a'); a.href = c.url + '?download=1'; a.click(); };
+  $('.sv', el).onclick = (e) => { e.stopPropagation(); toggleSave(c, el); };
+  $('.sh', el).onclick = (e) => { e.stopPropagation(); share(c); };
+  $('.sp', el).onclick = (e) => { e.stopPropagation(); setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]); };
   $('.bar', el).onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = document.dir === 'rtl' || getComputedStyle(document.body).direction === 'rtl' ? r.right - e.clientX : e.clientX - r.left;
@@ -69,6 +97,24 @@ function buildItem(c, i) {
   return el;
 }
 
+function toggleSave(c, el) {
+  const was = saved.has(c.id);
+  was ? saved.delete(c.id) : saved.add(c.id);
+  put('saved', [...saved]);
+  $('.sv', el).classList.toggle('saved', !was);
+  toast(was ? 'انشال من المحفوظات' : 'انحفظ ⭐');
+  if (was && tab === 'saved') loadFeed(true);
+}
+async function share(c) {
+  const link = `${location.origin}/#c=${c.id}`;
+  try { if (navigator.share) return await navigator.share({ title: c.title, url: link }); } catch { return; }
+  try { await navigator.clipboard.writeText(link); toast('اننسخ الرابط 🔗'); } catch { prompt('انسخ الرابط:', link); }
+}
+function setSpeed(x) {
+  speed = x; put('speed', x);
+  feed.querySelectorAll('video').forEach((v) => (v.playbackRate = x));
+  feed.querySelectorAll('.speed').forEach((e) => (e.textContent = x + 'x'));
+}
 function togglePlay(v, el) {
   if (v.paused) { v.play().catch(() => {}); el.classList.remove('paused'); }
   else { v.pause(); el.classList.add('paused'); }
@@ -109,7 +155,7 @@ function onVisible(entries) {
         const n = feed.children[Number(el.dataset.i) + k], nv = n && $('video', n);
         if (nv && !nv.src) { nv.src = nv.dataset.src; nv.preload = k === 0 ? 'auto' : 'metadata'; }
       }
-      v.muted = !soundOn; el.classList.remove('paused');
+      v.muted = !soundOn; v.playbackRate = speed; v.loop = !autoNext; el.classList.remove('paused');
       v.play().catch(() => {});
     } else {
       v.pause(); if (v.currentTime > 0.1) v.currentTime = 0; el.classList.remove('paused', 'loading');
@@ -119,7 +165,8 @@ function onVisible(entries) {
   }
 }
 
-const go = (d) => { const i = Number(current?.dataset.i ?? 0) + d; feed.children[i]?.scrollIntoView({ behavior: 'smooth' }); };
+const go = (d) => {
+  if (!feed.children[Number(current?.dataset.i ?? 0) + d]) return; const i = Number(current?.dataset.i ?? 0) + d; feed.children[i]?.scrollIntoView({ behavior: 'smooth' }); };
 $('#next').onclick = () => go(1); $('#prev').onclick = () => go(-1);
 addEventListener('keydown', (e) => {
   if (drawer.classList.contains('open')) { if (e.key === 'Escape') setDrawer(false); return; }
@@ -127,6 +174,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); go(-1); }
   else if (e.key === ' ') { e.preventDefault(); current && togglePlay($('video', current), current); }
   else if (e.key === 'm') setSound(!soundOn);
+  else if (e.key === 's' && current) toggleSave(clips[current.dataset.i], current);
   else if (e.key === 'l' && current) like(clips[current.dataset.i], current, null, true);
 });
 // أول لمسة من المستخدم تفتح الصوت تلقائيًا (المتصفح يمنع الصوت قبلها)
@@ -146,6 +194,21 @@ async function renderChips() {
   mk('', 'الكل');
   videos.forEach((v) => mk(v.id, v.name));
 }
+
+// ---------- التبويبات والإعدادات ----------
+$('#tabs').onclick = (e) => {
+  const b = e.target.closest('[data-tab]'); if (!b || b.dataset.tab === tab) return;
+  tab = b.dataset.tab;
+  $('#tabs').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  loadFeed();
+};
+$('#styles').onclick = (e) => {
+  const b = e.target.closest('[data-style]'); if (!b) return;
+  uploadStyle = b.dataset.style;
+  $('#styles').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+};
+const autoBox = $('#autonext'); autoBox.checked = autoNext;
+autoBox.onchange = () => { autoNext = autoBox.checked; put('autonext', autoNext); feed.querySelectorAll('video').forEach((v) => (v.loop = !autoNext)); };
 
 // ---------- الرفع ----------
 const setDrawer = (open) => { drawer.classList.toggle('open', open); drawer.setAttribute('aria-hidden', !open); if (open) refreshJobs(); };
@@ -167,6 +230,7 @@ function upload(file) {
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload');
   xhr.setRequestHeader('x-filename', encodeURIComponent(file.name));
+  xhr.setRequestHeader('x-style', uploadStyle);
   xhr.upload.onprogress = (e) => { if (e.lengthComputable) { uploading.get(tmp).pct = (e.loaded / e.total) * 100; refreshJobs(true); } };
   xhr.onload = () => { uploading.delete(tmp); xhr.status === 201 ? toast('انرفع الفيديو، جاري التقطيع ✂️') : toast('فشل الرفع'); refreshJobs(); };
   xhr.onerror = () => { uploading.delete(tmp); toast('فشل الرفع'); refreshJobs(); };

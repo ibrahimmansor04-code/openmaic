@@ -6,13 +6,21 @@
 <meta name="theme-color" content="#07070d">
 <title>ClipFlow — فيديوهات قصيرة من فيديوهاتك الطويلة</title>
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
 <div class="app">
   <header class="top">
-    <div class="logo"><span class="logo-mark">▶</span> ClipFlow</div>
-    <nav class="chips" id="chips" aria-label="تصفية حسب الفيديو الأصلي"></nav>
+    <div class="logo"><span class="logo-mark">▶</span> <b>ClipFlow</b></div>
+    <div class="tabs" id="tabs" role="tablist">
+      <button role="tab" data-tab="mix" class="on">لك</button>
+      <button role="tab" data-tab="top">🔥 الأفضل</button>
+      <button role="tab" data-tab="saved">⭐ محفوظاتي</button>
+    </div>
     <button class="btn-upload" id="openUpload" aria-label="رفع فيديو">＋ <span>رفع</span></button>
+    <nav class="chips" id="chips" aria-label="تصفية حسب الفيديو الأصلي"></nav>
   </header>
 
   <main class="stage">
@@ -23,8 +31,8 @@
     </div>
     <div class="empty" id="empty" hidden>
       <div class="empty-art">🎬</div>
-      <h2>ما في فيديوهات لسا</h2>
-      <p>ارفع فيديو طويل وراح يتقطّع تلقائيًا لمقاطع قصيرة جاهزة للتصفّح.</p>
+      <h2 id="emptyTitle">ما في فيديوهات لسا</h2>
+      <p id="emptyText">ارفع فيديو طويل وراح يتقطّع تلقائيًا لمقاطع قصيرة جاهزة للتصفّح.</p>
       <button class="cta" data-open-upload>ارفع أول فيديو</button>
     </div>
   </main>
@@ -41,6 +49,13 @@
       <strong>اسحب الفيديو هون أو اضغط للاختيار</strong>
       <small>MP4 / MOV / MKV … أي حجم. بنقطّعه تلقائيًا عند تغيّر المشاهد.</small>
     </label>
+    <h3>طول المقاطع</h3>
+    <div class="styles" id="styles">
+      <button data-style="short">⚡ قصيرة<small>8–25 ث</small></button>
+      <button data-style="mid" class="on">🎯 متوسطة<small>15–60 ث</small></button>
+      <button data-style="long">🎞 طويلة<small>45–120 ث</small></button>
+    </div>
+    <label class="check"><input type="checkbox" id="autonext"> <span>انتقل تلقائيًا للمقطع التالي بعد ما يخلص</span></label>
     <h3>فيديوهاتك</h3>
     <ul class="jobs" id="jobs"></ul>
     <button class="close" data-close>إغلاق</button>
