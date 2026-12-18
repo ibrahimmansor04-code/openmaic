@@ -27,6 +27,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .note{font-size:12.5px;color:var(--muted)}
 .err{color:#ff7a8f;min-height:1.2em;font-size:14px}
 
+.warn{width:min(440px,100%);padding:12px 14px;border-radius:14px;background:#ffc93c1f;border:1px solid #ffc93c55;color:#ffe08a;font-size:13.5px;line-height:1.7;text-align:start}
+.warn[hidden]{display:none}
 .lib{width:min(440px,100%);display:grid;gap:10px;text-align:start}
 .lib h3{font-size:15px;color:var(--muted);font-weight:600}
 .lib ul{list-style:none;padding:0;display:grid;gap:8px}
@@ -95,6 +97,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   </label>
   <div class="err" id="err"></div>
   <section class="lib" id="lib" hidden><h3>📚 مكتبتك</h3><ul id="libList"></ul></section>
+  <div class="warn" id="warn" hidden>⚠ الحفظ الدائم مش متاح هون: المتصفح بيمنع التخزين داخل هالعرض المعزول. الفيديو راح يشتغل بس ما راح ينحفظ بعد ما تسكّر الصفحة. افتح الصفحة من رابط مباشر أو نزّل الملف وافتحه من جهازك وبيشتغل الحفظ.</div>
   <div class="note" id="quota">الفيديوهات بتنحفظ على جهازك داخل المتصفح، وما بتنرفع لأي مكان. القص بالوقت وبتشتغل المقاطع مباشرة من الملف، بدون تصدير.</div>
 </section>
 
@@ -133,7 +136,8 @@ const mb = (n) => (n / 1048576 >= 1000 ? (n / 1073741824).toFixed(1) + ' ج.ب' 
 
 async function renderLibrary() {
   let items = [];
-  try { items = await listVideos(); } catch { DB.ok = false; }
+  try { items = await listVideos(); DB.ok = true; } catch (e) { DB.ok = false; DB.err = e?.name || String(e); }
+  $('#warn').hidden = DB.ok;
   $('#lib').hidden = !items.length;
   $('#libList').replaceChildren(...items.map((v) => {
     const li = document.createElement('li');
@@ -213,7 +217,10 @@ async function openRec(rec, blob, isNew) {
   feed.focus();
   if (!isNew) { curId = rec.id; return; }
   try { navigator.storage?.persist?.(); await saveVideo(rec, blob); curId = rec.id; toast(`تقطّع لـ ${arNum(clips.length)} مقطع وانحفظ بمكتبتك ✓`); }
-  catch { toast('تقطّع لـ ' + arNum(clips.length) + ' مقطع، بس ما قدرت أحفظه (المساحة أو المتصفح)'); }
+  catch (e) {
+    $('#warn').hidden = false;
+    toast(e?.name === 'SecurityError' ? 'الحفظ ممنوع بهالعرض، الفيديو بيشتغل بس ما راح ينحفظ' : e?.name === 'QuotaExceededError' ? 'ما في مساحة كافية بالمتصفح لحفظ هالفيديو' : 'ما قدرت أحفظ الفيديو (' + (e?.name || 'خطأ') + ')');
+  }
 }
 
 function build(c) {
