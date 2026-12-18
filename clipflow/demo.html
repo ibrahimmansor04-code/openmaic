@@ -10,7 +10,7 @@
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:var(--bg);color:#f6f6fb;overflow:hidden}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
-.home{height:100dvh;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center;
+.home{height:100dvh;overflow-y:auto;display:grid;align-content:start;justify-content:center;justify-items:center;gap:18px;padding:max(24px,7vh) 24px 40px;text-align:center;
  background:radial-gradient(800px 500px at 85% -10%,#ff2d6f30,transparent),radial-gradient(700px 500px at 0% 110%,#22e4ff28,transparent),var(--bg)}
 .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:26px}
 .mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--grad);font-size:15px}
@@ -27,6 +27,15 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .note{font-size:12.5px;color:var(--muted)}
 .err{color:#ff7a8f;min-height:1.2em;font-size:14px}
 
+.lib{width:min(440px,100%);display:grid;gap:10px;text-align:start}
+.lib h3{font-size:15px;color:var(--muted);font-weight:600}
+.lib ul{list-style:none;padding:0;display:grid;gap:8px}
+.lib li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:#ffffff0d}
+.lib .open{flex:1;min-width:0;display:grid;gap:2px;text-align:start}
+.lib .open b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib .open small{color:var(--muted);font-size:12px}
+.lib .play{width:40px;height:40px;border-radius:12px;background:var(--grad);display:grid;place-items:center;flex:none}
+.lib .del{font-size:12.5px;color:var(--muted);padding:6px 10px;border-radius:10px}.lib .del:hover,.lib .del.sure{background:#ff2d6f33;color:#fff}
 .app{position:fixed;inset:0;display:none;justify-content:center;align-items:center;background:radial-gradient(800px 500px at 85% -10%,#ff2d6f26,transparent),var(--bg)}
 .app.on{display:flex}
 .top{position:absolute;inset:0 0 auto;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:linear-gradient(#000a,transparent);pointer-events:none}
@@ -85,7 +94,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
     <small>MP4 أو MOV أو WebM</small>
   </label>
   <div class="err" id="err"></div>
-  <div class="note">نسخة تجريبية: المقاطع بتتقسّم بالوقت وبتشتغل مباشرة من ملفك، بدون تصدير أو تحميل.</div>
+  <section class="lib" id="lib" hidden><h3>📚 مكتبتك</h3><ul id="libList"></ul></section>
+  <div class="note" id="quota">الفيديوهات بتنحفظ على جهازك داخل المتصفح، وما بتنرفع لأي مكان. القص بالوقت وبتشتغل المقاطع مباشرة من الملف، بدون تصدير.</div>
 </section>
 
 <main class="app" id="app">
@@ -104,7 +114,44 @@ const $ = (s, r = document) => r.querySelector(s);
 const STYLES = { short: [8, 25], mid: [15, 60], long: [45, 120] };
 const feed = $('#feed');
 let style = 'mid', url = '', fileName = '', clips = [], current = null, soundOn = true, speed = 1, fill = false, observer, raf = 0;
-const liked = new Set();
+let liked = new Set(), curId = null;
+// ---------- التخزين الدائم (IndexedDB): meta بدون الملف، وblobs فيه الفيديو نفسه ----------
+const DB = { db: null, ok: true };
+const idb = () => DB.db ? Promise.resolve(DB.db) : new Promise((res, rej) => {
+  const r = indexedDB.open('clipflow', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('meta', { keyPath: 'id' }); r.result.createObjectStore('blobs'); };
+  r.onsuccess = () => res((DB.db = r.result)); r.onerror = () => rej(r.error);
+});
+const tx = async (stores, mode, fn) => { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(stores, mode); let out; Promise.resolve(fn(...[].concat(stores).map((n) => t.objectStore(n)))).then((v) => (out = v)); t.oncomplete = () => res(out); t.onerror = t.onabort = () => rej(t.error); }); };
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const saveVideo = (meta, blob) => tx(['meta', 'blobs'], 'readwrite', (m, b) => { m.put(meta); b.put(blob, meta.id); });
+const listVideos = () => tx('meta', 'readonly', (m) => req(m.getAll())).then((a) => a.sort((x, y) => y.at - x.at));
+const getBlob = (id) => tx('blobs', 'readonly', (b) => req(b.get(id)));
+const removeVideo = (id) => tx(['meta', 'blobs'], 'readwrite', (m, b) => { m.delete(id); b.delete(id); });
+const updateMeta = (id, patch) => tx('meta', 'readwrite', async (m) => { const cur = await req(m.get(id)); if (cur) m.put({ ...cur, ...patch }); });
+const mb = (n) => (n / 1048576 >= 1000 ? (n / 1073741824).toFixed(1) + ' ج.ب' : Math.round(n / 1048576) + ' م.ب');
+
+async function renderLibrary() {
+  let items = [];
+  try { items = await listVideos(); } catch { DB.ok = false; }
+  $('#lib').hidden = !items.length;
+  $('#libList').replaceChildren(...items.map((v) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="play">▶</span><button class="open"><b>${esc(v.name)}</b><small>${arNum(v.segs.length)} مقطع · ${dur(v.duration)} · ${mb(v.size)}</small></button><button class="del">حذف</button>`;
+    $('.open', li).onclick = () => openSaved(v);
+    $('.play', li).onclick = () => openSaved(v);
+    const del = $('.del', li);
+    del.onclick = async () => { if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent = 'تأكيد؟'; setTimeout(() => { del.classList.remove('sure'); del.textContent = 'حذف'; }, 3000); return; } await removeVideo(v.id).catch(() => {}); renderLibrary(); };
+    return li;
+  }));
+  try { const e = await navigator.storage?.estimate?.(); if (e?.quota) $('#quota').textContent = `الفيديوهات بتنحفظ على جهازك داخل المتصفح وما بتنرفع لأي مكان. المساحة المستخدمة ${mb(e.usage)} من ${mb(e.quota)}.`; } catch {}
+}
+async function openSaved(v) {
+  $('#busy').classList.add('on'); $('#busyText').textContent = 'جاري فتح الفيديو…';
+  try { const blob = await getBlob(v.id); if (!blob) throw 0; await openRec(v, blob); }
+  catch { $('#err').textContent = 'ما قدرت أفتح هالفيديو المحفوظ.'; }
+  $('#busy').classList.remove('on');
+}
 const SPEEDS = [1, 1.25, 1.5, 2];
 
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 2000); };
@@ -118,7 +165,7 @@ $('#file').onchange = (e) => e.target.files[0] && start(e.target.files[0]);
 ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', (e) => e.dataTransfer.files[0] && start(e.dataTransfer.files[0]));
-$('#again').onclick = () => { stopAll(); $('#app').classList.remove('on'); $('#home').style.display = ''; $('#file').value = ''; };
+$('#again').onclick = () => { renderLibrary(); stopAll(); $('#app').classList.remove('on'); $('#home').style.display = ''; $('#file').value = ''; };
 
 // تقسيم الفيديو لمقاطع بأطوال متنوعة
 function plan(duration, [min, max]) {
@@ -135,6 +182,7 @@ function plan(duration, [min, max]) {
 async function start(file) {
   $('#err').textContent = '';
   $('#busy').classList.add('on');
+  $('#busyText').textContent = 'جاري التحضير…';
   stopAll(); if (url) URL.revokeObjectURL(url);
   url = URL.createObjectURL(file); fileName = file.name.replace(/\.[^.]+$/, '');
   const probe = document.createElement('video'); probe.preload = 'metadata'; probe.muted = true; probe.src = url;
@@ -145,17 +193,27 @@ async function start(file) {
   }
   const d = probe.duration;
   if (!isFinite(d) || d < 5) { $('#busy').classList.remove('on'); $('#err').textContent = 'الفيديو قصير جدًا أو ما قدرت أقرأ مدته.'; return; }
-  fill = probe.videoHeight >= probe.videoWidth; // العمودي يملأ الشاشة، الأفقي يظهر كامل فوق خلفية مموّهة
+  const rec = { id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: fileName, size: file.size, duration: d, style,
+    fill: probe.videoHeight >= probe.videoWidth, segs: plan(d, STYLES[style]), liked: [], at: Date.now() };
+  await openRec(rec, file, true);
+}
+
+async function openRec(rec, blob, isNew) {
+  stopAll(); if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(blob); fileName = rec.name; curId = null; liked = new Set(rec.liked || []);
+  fill = rec.fill;
   $('#fitBtn').textContent = fill ? 'احتواء' : 'ملء الشاشة';
-  clips = plan(d, STYLES[style]).map(([s, e], i, a) => ({ s, e, i, n: a.length }));
+  clips = rec.segs.map(([s, e], i, a) => ({ s, e, i, n: a.length }));
   $('#home').style.display = 'none'; $('#app').classList.add('on');
   feed.replaceChildren(...clips.map(build));
   observer?.disconnect();
   observer = new IntersectionObserver(onVisible, { root: feed, threshold: 0.65 });
   feed.querySelectorAll('.item').forEach((el) => observer.observe(el));
   $('#busy').classList.remove('on');
-  toast(`تقطّع لـ ${arNum(clips.length)} مقطع ✂️`);
   feed.focus();
+  if (!isNew) { curId = rec.id; return; }
+  try { navigator.storage?.persist?.(); await saveVideo(rec, blob); curId = rec.id; toast(`تقطّع لـ ${arNum(clips.length)} مقطع وانحفظ بمكتبتك ✓`); }
+  catch { toast('تقطّع لـ ' + arNum(clips.length) + ' مقطع، بس ما قدرت أحفظه (المساحة أو المتصفح)'); }
 }
 
 function build(c) {
@@ -163,7 +221,7 @@ function build(c) {
   el.className = 'item' + (fill ? ' fill' : ''); el.dataset.i = c.i;
   el.innerHTML = `<canvas class="bg" width="54" height="96"></canvas><video playsinline preload="none"></video><div class="shade"></div><div class="ci">▶</div>
     <div class="rail">
-      <button class="act like"><i>♥</i><b>0</b></button>
+      <button class="act like ${liked.has(String(c.i)) ? 'liked' : ''}"><i>♥</i><b>${liked.has(String(c.i)) ? 1 : 0}</b></button>
       <button class="act snd"><i>${soundOn ? '🔊' : '🔇'}</i><b>الصوت</b></button>
       <button class="act sp"><i><span class="speed">${speed}x</span></i><b>السرعة</b></button>
     </div>
@@ -190,6 +248,7 @@ function like(el, evt, toggle) {
   was ? liked.delete(i) : liked.add(i);
   if (!was && evt) burst(el, evt);
   $('.like', el).classList.toggle('liked', !was); $('.like b', el).textContent = was ? '0' : '1';
+  if (curId) updateMeta(curId, { liked: [...liked] }).catch(() => {});
 }
 function burst(el, e) { const r = el.getBoundingClientRect(), h = document.createElement('div'); h.className = 'heart'; h.textContent = '❤️'; h.style.left = e.clientX - r.left + 'px'; h.style.top = e.clientY - r.top + 'px'; el.append(h); setTimeout(() => h.remove(), 800); }
 
@@ -229,6 +288,7 @@ function loop(el, v, c) {
 let autoNext = false;
 function stopAll() { cancelAnimationFrame(raf); feed.querySelectorAll('video').forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); }); current = null; }
 
+renderLibrary();
 const go = (d) => feed.children[Number(current?.dataset.i ?? 0) + d]?.scrollIntoView({ behavior: 'smooth' });
 $('#next').onclick = () => go(1); $('#prev').onclick = () => go(-1);
 $('#fitBtn').onclick = () => { fill = !fill; feed.querySelectorAll('.item').forEach((e) => e.classList.toggle('fill', fill)); $('#fitBtn').textContent = fill ? 'احتواء' : 'ملء الشاشة'; };
